@@ -2,7 +2,7 @@
  * Better X - Content Styles
  */
 
-/* Character counter, sits to the left of the compose progress circle */
+/* Character counter, sits in the slot of X's progress ring, to its left */
 .better-x-counter {
   display: inline-flex;
   align-items: center;
@@ -15,6 +15,10 @@
   line-height: 1;
   white-space: nowrap;
   transition: color 0.15s ease;
+}
+
+.better-x-counter[hidden] {
+  display: none;
 }
 
 /* Normal state */
@@ -83,16 +87,45 @@
 }
 
 /*
- * Code/Normal/No-link buttons injected into X's floating selection toolbar.
- * Visual styling is inherited from X's Bold/Italic buttons (we clone their
- * outer classes). This rule only nudges the inner label so the "</>" and
- * "Aa" text reads at the right size next to the B/I icons.
+ * Floating Code/Normal/No-link toolbar below the selection in the composer.
+ * Same colors as the tooltip.
  */
-.better-x-format-btn > div {
+.better-x-format-toolbar {
+  position: fixed;
+  z-index: 10000;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  background-color: rgb(30, 39, 50);
+  border-radius: 9999px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  transform: translateX(-50%);
+}
+
+.better-x-format-toolbar[hidden] {
+  display: none;
+}
+
+.better-x-format-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: rgb(231, 233, 234);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-size: 13px;
   font-weight: 700;
   line-height: 1;
+  cursor: pointer;
+}
+
+.better-x-format-btn:hover {
+  background-color: rgba(231, 233, 234, 0.1);
 }
 
 .better-x-format-btn svg {
@@ -102,7 +135,7 @@
   fill: currentColor;
 }
 
-/* Open-in-new-tab button injected next to Grok button in tweet header */
+/* Open-in-new-tab button, right after the More button in the post header */
 .better-x-opener {
   display: inline-flex;
   align-items: center;

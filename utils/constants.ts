@@ -4,22 +4,28 @@ export const CHAR_LIMIT = 280;
 /** Warning threshold - show yellow when remaining chars <= this */
 export const WARNING_THRESHOLD = 20;
 
-/** Selectors for X/Twitter DOM elements */
+/**
+ * Selectors for X DOM elements. X's web app has almost no test ids, so these
+ * rely on semantic attributes, ARIA and id suffixes.
+ */
 export const SELECTORS = {
-  /** Primary tweet textarea */
-  TEXTAREA: '[data-testid="tweetTextarea_0"]',
-  /** Fallback: contenteditable textbox */
-  TEXTBOX_FALLBACK: '[role="textbox"][contenteditable="true"]',
-  /** Toolbar area */
-  TOOLBAR: '[data-testid="toolBar"]',
-  /** Drafts button in header - counter goes before this */
-  UNSENT_BUTTON: '[data-testid="unsentButton"]',
-  /** Tweet article in timeline/profile/etc. */
-  ARTICLE: 'article[data-testid="tweet"]',
-  /** "More" three-dot menu in tweet header */
-  CARET: '[data-testid="caret"]',
-  /** Compose-bar progress ring next to Add-post / Post buttons */
-  COUNTDOWN_CIRCLE: '[data-testid="dual-phase-countdown-circle"]',
+  /** Root of a post composer: inline on the home timeline, the compose modal, a reply */
+  COMPOSER: '[data-composer]',
+  /** Plain textarea of a composer. Its text is transparent: a mirror behind it draws it */
+  TEXTAREA: '[data-composer] textarea',
+  /**
+   * Candidates for the slot that holds X's progress ring. The slot is empty,
+   * and hidden by the `empty:hidden` class, until the text gets long.
+   */
+  RING_SLOT: '[class~="empty:hidden"]',
+  /** Post in a timeline, a profile or a thread. A quoted post is a nested article */
+  ARTICLE: 'article',
+  /** Timestamp link of a post. Its id ends with `-time` and it links to the post */
+  POST_TIME_LINK: 'a[id$="-time"][href*="/status/"]',
+  /** Menu button. In a post header, this is the More menu */
+  MENU_BUTTON: 'button[aria-haspopup="menu"]',
+  /** Reply, repost, like, bookmark and share buttons of a post */
+  ENGAGEMENT: '[data-engagement-action], [role="group"]',
 } as const;
 
 /** URL pathname pattern for individual post pages: /<user>/status/<id>... */

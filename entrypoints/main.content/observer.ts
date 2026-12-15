@@ -13,7 +13,7 @@ export function startObserver(settings: Settings): () => void {
 
   const wantsTextareaFeatures = settings.characterCounter || settings.wordOverlay;
 
-  function initializeTextarea(textarea: Element): void {
+  function initializeTextarea(textarea: HTMLTextAreaElement): void {
     if (settings.characterCounter) {
       const c = initCharacterCounter(textarea);
       if (c) cleanups.push(c);
@@ -26,12 +26,9 @@ export function startObserver(settings: Settings): () => void {
 
   function checkForTextareas(): void {
     if (!wantsTextareaFeatures) return;
-    const textareas = document.querySelectorAll(SELECTORS.TEXTAREA);
-    textareas.forEach(initializeTextarea);
-    if (textareas.length === 0) {
-      const fallbacks = document.querySelectorAll(SELECTORS.TEXTBOX_FALLBACK);
-      fallbacks.forEach(initializeTextarea);
-    }
+    document
+      .querySelectorAll<HTMLTextAreaElement>(SELECTORS.TEXTAREA)
+      .forEach(initializeTextarea);
   }
 
   function checkForArticles(): void {
@@ -60,7 +57,7 @@ export function startObserver(settings: Settings): () => void {
      * Any inserted element is a reason to rescan. Matching the inserted node
      * against the elements we mount onto would miss the common case: a post
      * arrives in one batch and the parts we attach to (its More menu, the
-     * compose progress ring) arrive in a later one, so the batch that
+     * composer toolbar) arrive in a later one, so the batch that
      * completes the post carries no node we would recognise, and the post is
      * never picked up again.
      */

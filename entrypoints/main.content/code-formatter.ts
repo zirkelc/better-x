@@ -1,8 +1,9 @@
-import { CLASS_PREFIX } from '../../utils/constants';
-import { editSelection, type TextEdit } from './editor-text';
+import { CLASS_PREFIX, SELECTORS } from '../../utils/constants';
+import { getMirrorRange } from './composer';
+import { editTextareaSelection, type TextEdit } from './editor-text';
 
+const TOOLBAR_CLASS = `${CLASS_PREFIX}-format-toolbar`;
 const FORMAT_BTN_CLASS = `${CLASS_PREFIX}-format-btn`;
-const GROUP_INJECTED_ATTR = 'data-better-x-format-injected';
 
 /**
  * Zero-width non-joiner. Placed right after the dot of a domain, it stops X
@@ -97,58 +98,28 @@ export function linkToggleEdits(
   return selectedText.includes(`.${ZWNJ}`) ? relinkEdits : unlinkEdits;
 }
 
-/**
- * X's floating selection toolbar contains buttons with exact aria-label
- * "Bold" and "Italic" (the toolbar buttons in the composer use
- * "Bold, (⌘+B)" — the parens distinguish them). Returns the group div when
- * both are present.
- */
-function findXFormattingGroup(): Element | null {
-  const buttons = document.querySelectorAll('button[aria-label="Bold"]');
-  for (const bold of buttons) {
-    const parent = bold.parentElement;
-    if (!parent) continue;
-    if (parent.querySelector('button[aria-label="Italic"]')) {
-      return parent;
-    }
-  }
-  return null;
-}
-
 type ButtonContent = { text: string } | { svg: string };
 
-/**
- * Build a button that visually matches the surrounding Bold/Italic buttons
- * by reusing their classes, but with our own label and click behavior.
- */
+/** Only one composer has the focus, so one toolbar serves all of them. */
+let toolbarElement: HTMLElement | null = null;
+
 function buildFormatButton(
-  template: HTMLButtonElement,
   label: string,
   content: ButtonContent,
   onClick: () => void,
-  tooltip?: string,
 ): HTMLButtonElement {
   const btn = document.createElement('button');
-  btn.className = template.className;
-  btn.classList.add(FORMAT_BTN_CLASS);
+  btn.className = FORMAT_BTN_CLASS;
   btn.type = 'button';
-  btn.setAttribute('role', 'button');
   btn.setAttribute('aria-label', label);
-  if (tooltip) btn.title = tooltip;
-
-  const innerTemplate = template.querySelector(':scope > div');
-  const inner = document.createElement('div');
-  if (innerTemplate) {
-    inner.className = innerTemplate.className;
-  }
+  btn.title = label;
   if ('svg' in content) {
-    inner.innerHTML = content.svg;
+    btn.innerHTML = content.svg;
   } else {
-    inner.textContent = content.text;
+    btn.textContent = content.text;
   }
-  btn.appendChild(inner);
 
-  /** Prevent losing the selection when the user mouses down on the button. */
+  /** Keep the focus and the selection in the textarea. */
   btn.addEventListener('mousedown', (e) => e.preventDefault());
   btn.addEventListener('click', (e) => {
     e.preventDefault();
@@ -159,54 +130,114 @@ function buildFormatButton(
   return btn;
 }
 
-function injectIntoGroup(group: Element): void {
-  if (group.hasAttribute(GROUP_INJECTED_ATTR)) return;
-  const template = group.querySelector('button') as HTMLButtonElement | null;
-  if (!template) return;
+/** The composer textarea that has the focus and a non-empty selection. */
+function getSelectedTextarea(): HTMLTextAreaElement | null {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLTextAreaElement)) return null;
+  if (!active.matches(SELECTORS.TEXTAREA)) return null;
+  if (active.selectionStart === active.selectionEnd) return null;
+  return active;
+}
 
-  const codeBtn = buildFormatButton(template, 'Code', { text: '</>' }, () =>
-    void editSelection(codeEdits),
-  );
-  const normalBtn = buildFormatButton(template, 'Normal', { text: 'Aa' }, () =>
-    void editSelection(normalEdits),
-  );
-  const unlinkBtn = buildFormatButton(
-    template,
-    'No link',
-    { svg: UNLINK_ICON_SVG },
-    () =>
-      void editSelection(
-        linkToggleEdits(window.getSelection()?.toString() ?? ''),
-      ),
-    'No link',
-  );
+function editSelectedText(getEdits: (text: string) => Array<TextEdit>): void {
+  const textarea = getSelectedTextarea();
+  if (textarea) editTextareaSelection(textarea, getEdits);
+}
 
-  group.appendChild(codeBtn);
-  group.appendChild(normalBtn);
-  group.appendChild(unlinkBtn);
-  group.setAttribute(GROUP_INJECTED_ATTR, '1');
+function getToolbar(): HTMLElement {
+  if (toolbarElement) return toolbarElement;
+  const toolbar = document.createElement('div');
+  toolbar.className = TOOLBAR_CLASS;
+  toolbar.setAttribute('role', 'toolbar');
+  toolbar.setAttribute('aria-label', 'Better X formatting');
+  toolbar.hidden = true;
+  toolbar.append(
+    buildFormatButton('Code', { text: '</>' }, () => editSelectedText(codeEdits)),
+    buildFormatButton('Normal', { text: 'Aa' }, () => editSelectedText(normalEdits)),
+    buildFormatButton('No link', { svg: UNLINK_ICON_SVG }, () => {
+      const textarea = getSelectedTextarea();
+      if (!textarea) return;
+      const { selectionStart, selectionEnd, value } = textarea;
+      const selected = value.slice(selectionStart, selectionEnd);
+      editTextareaSelection(textarea, linkToggleEdits(selected));
+    }),
+  );
+  document.body.appendChild(toolbar);
+  toolbarElement = toolbar;
+  return toolbar;
+}
+
+function hideToolbar(): void {
+  if (toolbarElement) toolbarElement.hidden = true;
+}
+
+/** Show the toolbar centered below the last line of the selection. */
+function updateToolbar(): void {
+  const textarea = getSelectedTextarea();
+  if (!textarea) {
+    hideToolbar();
+    return;
+  }
+  const range = getMirrorRange(
+    textarea,
+    textarea.selectionStart,
+    textarea.selectionEnd,
+  );
+  const rects = range
+    ? Array.from(range.getClientRects()).filter((r) => r.width > 0)
+    : [];
+  const lastRect = rects.at(-1);
+  if (!lastRect) {
+    hideToolbar();
+    return;
+  }
+  const lastLine = rects.filter((r) => Math.abs(r.top - lastRect.top) < 2);
+  const left = Math.min(...lastLine.map((r) => r.left));
+  const right = Math.max(...lastLine.map((r) => r.right));
+
+  const toolbar = getToolbar();
+  toolbar.hidden = false;
+  const margin = 8;
+  const halfWidth = toolbar.offsetWidth / 2;
+  const center = Math.min(
+    Math.max((left + right) / 2, halfWidth + margin),
+    window.innerWidth - halfWidth - margin,
+  );
+  toolbar.style.left = `${center}px`;
+  toolbar.style.top = `${lastRect.bottom + margin}px`;
+}
+
+let updateHandle: number | null = null;
+
+/** Coalesce updates to one per frame, after X has re-rendered the mirror. */
+function scheduleUpdate(): void {
+  if (updateHandle !== null) return;
+  updateHandle = requestAnimationFrame(() => {
+    updateHandle = null;
+    updateToolbar();
+  });
 }
 
 export function initCodeFormatter(): () => void {
-  const observer = new MutationObserver(() => {
-    const group = findXFormattingGroup();
-    if (group) injectIntoGroup(group);
-  });
-  observer.observe(document.body, { childList: true, subtree: true });
-
-  const initial = findXFormattingGroup();
-  if (initial) injectIntoGroup(initial);
+  document.addEventListener('selectionchange', scheduleUpdate);
+  document.addEventListener('focusout', scheduleUpdate);
+  window.addEventListener('scroll', scheduleUpdate, true);
+  window.addEventListener('resize', scheduleUpdate);
 
   return () => {
-    observer.disconnect();
+    document.removeEventListener('selectionchange', scheduleUpdate);
+    document.removeEventListener('focusout', scheduleUpdate);
+    window.removeEventListener('scroll', scheduleUpdate, true);
+    window.removeEventListener('resize', scheduleUpdate);
+    if (updateHandle !== null) {
+      cancelAnimationFrame(updateHandle);
+      updateHandle = null;
+    }
+    cleanupCodeFormatter();
   };
 }
 
 export function cleanupCodeFormatter(): void {
-  document
-    .querySelectorAll(`[${GROUP_INJECTED_ATTR}]`)
-    .forEach((group) => {
-      group.removeAttribute(GROUP_INJECTED_ATTR);
-      group.querySelectorAll(`.${FORMAT_BTN_CLASS}`).forEach((b) => b.remove());
-    });
+  toolbarElement?.remove();
+  toolbarElement = null;
 }

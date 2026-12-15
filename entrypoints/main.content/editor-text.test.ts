@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { planEdits } from './editor-text';
+import { codeEdits, unlinkEdits } from './code-formatter';
+import { editTextareaSelection, editsInSelection } from './editor-text';
 
 test(`should keep an insert only when the character before it is selected`, () => {
   // Arrange
@@ -9,7 +10,7 @@ test(`should keep an insert only when the character before it is selected`, () =
   ];
 
   // Act
-  const result = planEdits(edits, 4, 8, [20]);
+  const result = editsInSelection(edits, 4, 8);
 
   // Assert
   expect(result).toEqual([{ start: 8, end: 8, insert: `|` }]);
@@ -23,40 +24,58 @@ test(`should drop replaces outside the selection`, () => {
   ];
 
   // Act
-  const result = planEdits(edits, 3, 10, [20]);
+  const result = editsInSelection(edits, 3, 10);
 
   // Assert
   expect(result).toEqual([{ start: 5, end: 6, insert: `Y` }]);
 });
 
-test(`should merge neighbouring replaces in the same leaf`, () => {
+function createTextarea(value: string): HTMLTextAreaElement {
+  const textarea = document.createElement('textarea');
+  textarea.value = value;
+  document.body.appendChild(textarea);
+  return textarea;
+}
+
+test(`should format only the selected text of the textarea`, () => {
   // Arrange
-  const edits = [
-    { start: 0, end: 1, insert: `A` },
-    { start: 1, end: 2, insert: `B` },
-    { start: 2, end: 3, insert: `C` },
-  ];
+  const textarea = createTextarea(`run npm test now`);
+  textarea.setSelectionRange(4, 12);
 
   // Act
-  const result = planEdits(edits, 0, 3, [3]);
+  editTextareaSelection(textarea, codeEdits);
 
   // Assert
-  expect(result).toEqual([{ start: 0, end: 3, insert: `ABC` }]);
+  expect(textarea.value).toBe(`run 𝚗𝚙𝚖 𝚝𝚎𝚜𝚝 now`);
 });
 
-test(`should not merge replaces across a leaf boundary`, () => {
+test(`should select the formatted text after the edit`, () => {
   // Arrange
-  const edits = [
-    { start: 3, end: 4, insert: `A` },
-    { start: 4, end: 5, insert: `B` },
-  ];
+  const textarea = createTextarea(`see vercel.com and docs.vercel.com`);
+  textarea.setSelectionRange(4, 14);
 
   // Act
-  const result = planEdits(edits, 0, 10, [4, 10]);
+  editTextareaSelection(textarea, unlinkEdits);
 
   // Assert
-  expect(result).toEqual([
-    { start: 3, end: 4, insert: `A` },
-    { start: 4, end: 5, insert: `B` },
-  ]);
+  const selected = textarea.value.slice(
+    textarea.selectionStart,
+    textarea.selectionEnd,
+  );
+  expect(selected).toBe(`vercel.‌com`);
+  expect(textarea.value).toBe(`see vercel.‌com and docs.vercel.com`);
+});
+
+test(`should tell the page that the text changed`, () => {
+  // Arrange
+  const textarea = createTextarea(`npm`);
+  textarea.setSelectionRange(0, 3);
+  const values: Array<string> = [];
+  textarea.addEventListener('input', () => values.push(textarea.value));
+
+  // Act
+  editTextareaSelection(textarea, codeEdits);
+
+  // Assert
+  expect(values).toEqual([`𝚗𝚙𝚖`]);
 });

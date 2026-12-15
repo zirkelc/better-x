@@ -1,5 +1,6 @@
 import { CLASS_PREFIX, DATA_INITIALIZED } from '../../utils/constants';
 import { getCharCount } from '../../utils/text';
+import { getMirror, getMirrorRange } from './composer';
 
 const OVERLAY_CLASS = `${CLASS_PREFIX}-overlay`;
 const WORD_CLASS = `${CLASS_PREFIX}-word`;
@@ -157,7 +158,7 @@ export function mergeLineRects(rects: Array<DOMRect>): Array<DOMRect> {
  */
 function measureTokenRects(
   token: DOMToken,
-  textarea: Element,
+  textElement: Element,
 ): Array<DOMRect> | null {
   try {
     const range = document.createRange();
@@ -166,7 +167,7 @@ function measureTokenRects(
     const rects = range.getClientRects();
 
     /** Get computed font for accurate text measurement */
-    const computedStyle = window.getComputedStyle(textarea);
+    const computedStyle = window.getComputedStyle(textElement);
     const font = `${computedStyle.fontWeight} ${computedStyle.fontSize} ${computedStyle.fontFamily}`;
     const textWidth = measureTextWidth(token.text, font);
 
@@ -231,65 +232,39 @@ function createTokenElements(
   return elements;
 }
 
-/**
- * Find which token contains a given text node and offset
- */
-function findTokenAtNodePosition(
-  tokens: Array<DOMToken>,
-  node: Text,
-  offset: number,
+/** Index of the token whose box contains the point, or null. */
+function findTokenAtPoint(
+  tokenBoxes: Map<number, Array<HTMLElement>>,
+  x: number,
+  y: number,
 ): number | null {
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (
-      token.node === node &&
-      offset >= token.startOffset &&
-      offset < token.endOffset
-    ) {
-      return i;
+  for (const [index, boxes] of tokenBoxes) {
+    for (const box of boxes) {
+      const left = parseFloat(box.style.left);
+      const top = parseFloat(box.style.top);
+      const width = parseFloat(box.style.width);
+      const height = parseFloat(box.style.height);
+      if (x >= left && x <= left + width && y >= top && y <= top + height) {
+        return index;
+      }
     }
   }
   return null;
 }
 
 /**
- * Get text node and offset from mouse coordinates
+ * Initialize word overlay for a composer textarea. The textarea gets the
+ * mouse events, and the mirror behind it gives the positions of the words.
  */
-function getNodePositionFromPoint(
-  x: number,
-  y: number,
-  textarea: Element,
-): { node: Text; offset: number } | null {
-  /** Use caretRangeFromPoint to find the text position */
-  const range = document.caretRangeFromPoint(x, y);
-  if (!range) {
-    return null;
-  }
-
-  /** Check if the range is within the textarea */
-  if (!textarea.contains(range.startContainer)) {
-    return null;
-  }
-
-  /** Verify it's a text node */
-  if (range.startContainer.nodeType !== Node.TEXT_NODE) {
-    return null;
-  }
-
-  return {
-    node: range.startContainer as Text,
-    offset: range.startOffset,
-  };
-}
-
-/**
- * Initialize word overlay for a textarea
- */
-export function initWordOverlay(textarea: Element): (() => void) | null {
+export function initWordOverlay(
+  textarea: HTMLTextAreaElement,
+): (() => void) | null {
   const initAttr = textarea.getAttribute(DATA_INITIALIZED);
   if (initAttr?.includes('wordoverlay')) {
     return null;
   }
+  const mirror = getMirror(textarea);
+  if (!mirror) return null;
 
   const overlay = createOverlayElement();
   document.body.appendChild(overlay);
@@ -302,26 +277,6 @@ export function initWordOverlay(textarea: Element): (() => void) | null {
 
   /** Currently highlighted box index */
   let highlightedIndex: number | null = null;
-
-  /**
-   * Get selected text within the textarea
-   */
-  function getSelectionInTextarea(): string | null {
-    const selection = window.getSelection();
-    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
-      return null;
-    }
-
-    const range = selection.getRangeAt(0);
-
-    /** Check if selection intersects with the textarea (handles complete selections) */
-    if (!range.intersectsNode(textarea)) {
-      return null;
-    }
-
-    const selectedText = selection.toString();
-    return selectedText || null;
-  }
 
   /**
    * Clear any existing highlight
@@ -373,24 +328,23 @@ export function initWordOverlay(textarea: Element): (() => void) | null {
    * Show selection tooltip if there's a selection (no bounding boxes)
    */
   function showSelectionTooltip(): boolean {
-    const selection = window.getSelection();
-    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+    const { selectionStart, selectionEnd, value } = textarea;
+    if (selectionStart === selectionEnd) {
       return false;
     }
 
-    const selectedText = getSelectionInTextarea();
-    if (!selectedText) {
+    const range = getMirrorRange(textarea, selectionStart, selectionEnd);
+    if (!range) {
       return false;
     }
-
-    const range = selection.getRangeAt(0);
-    const rects = range.getClientRects();
     /** Use first rect for tooltip position (topmost line) */
-    const firstRect = rects[0] || range.getBoundingClientRect();
+    const firstRect =
+      Array.from(range.getClientRects()).find((r) => r.width > 0) ??
+      range.getBoundingClientRect();
     const centerX = firstRect.left + firstRect.width / 2;
     const topY = firstRect.top - 35;
 
-    const charCount = getCharCount(selectedText);
+    const charCount = getCharCount(value.slice(selectionStart, selectionEnd));
     clearHighlight();
     showTooltip(centerX, topY, `Selection: ${charCount} chars`);
     return true;
@@ -405,17 +359,7 @@ export function initWordOverlay(textarea: Element): (() => void) | null {
       return;
     }
 
-    const nodePosition = getNodePositionFromPoint(e.clientX, e.clientY, textarea);
-    if (nodePosition === null) {
-      clearHighlight();
-      return;
-    }
-
-    const tokenIndex = findTokenAtNodePosition(
-      currentTokens,
-      nodePosition.node,
-      nodePosition.offset,
-    );
+    const tokenIndex = findTokenAtPoint(tokenBoxes, e.clientX, e.clientY);
     if (tokenIndex === null) {
       clearHighlight();
       return;
@@ -425,10 +369,14 @@ export function initWordOverlay(textarea: Element): (() => void) | null {
   }
 
   /**
-   * Handle selection change
+   * Handle selection change. The textarea's selection is not part of the
+   * document selection, but Chrome and Firefox still fire this event for it.
    */
   function handleSelectionChange(): void {
-    showSelectionTooltip();
+    if (document.activeElement !== textarea) return;
+    if (!showSelectionTooltip() && highlightedIndex === null) {
+      hideTooltip();
+    }
   }
 
   /**
@@ -442,7 +390,7 @@ export function initWordOverlay(textarea: Element): (() => void) | null {
    * Update overlay with current tokens
    */
   function updateOverlay(): void {
-    currentTokens = extractTokensFromDOM(textarea);
+    currentTokens = extractTokensFromDOM(mirror!);
 
     /** Clear existing boxes */
     overlay.innerHTML = '';
@@ -453,7 +401,7 @@ export function initWordOverlay(textarea: Element): (() => void) | null {
     for (let i = 0; i < currentTokens.length; i++) {
       const token = currentTokens[i];
 
-      const rects = measureTokenRects(token, textarea);
+      const rects = measureTokenRects(token, mirror!);
       if (!rects || rects.length === 0) {
         continue;
       }
@@ -471,35 +419,29 @@ export function initWordOverlay(textarea: Element): (() => void) | null {
   updateOverlay();
 
   /** Add mouse event listeners to textarea */
-  textarea.addEventListener('mousemove', handleMouseMove as EventListener);
+  textarea.addEventListener('mousemove', handleMouseMove);
   textarea.addEventListener('mouseleave', handleMouseLeave);
 
   /** Listen for selection changes */
   document.addEventListener('selectionchange', handleSelectionChange);
 
-  /** Update on text changes */
-  const textObserver = new MutationObserver(() => {
+  /** Update on text changes: X re-renders the mirror after every change */
+  const scheduleUpdate = () => {
     requestAnimationFrame(updateOverlay);
-  });
-
-  textObserver.observe(textarea, {
+  };
+  const textObserver = new MutationObserver(scheduleUpdate);
+  textObserver.observe(mirror, {
     childList: true,
     subtree: true,
     characterData: true,
   });
 
   /** Update on scroll/resize */
-  const handleScrollResize = () => {
-    requestAnimationFrame(updateOverlay);
-  };
-
-  window.addEventListener('scroll', handleScrollResize, true);
-  window.addEventListener('resize', handleScrollResize);
+  window.addEventListener('scroll', scheduleUpdate, true);
+  window.addEventListener('resize', scheduleUpdate);
 
   /** Use ResizeObserver for textarea size changes */
-  const resizeObserver = new ResizeObserver(() => {
-    requestAnimationFrame(updateOverlay);
-  });
+  const resizeObserver = new ResizeObserver(scheduleUpdate);
   resizeObserver.observe(textarea);
 
   /** Mark as initialized */
@@ -510,13 +452,13 @@ export function initWordOverlay(textarea: Element): (() => void) | null {
   );
 
   return () => {
-    textarea.removeEventListener('mousemove', handleMouseMove as EventListener);
+    textarea.removeEventListener('mousemove', handleMouseMove);
     textarea.removeEventListener('mouseleave', handleMouseLeave);
     document.removeEventListener('selectionchange', handleSelectionChange);
     textObserver.disconnect();
     resizeObserver.disconnect();
-    window.removeEventListener('scroll', handleScrollResize, true);
-    window.removeEventListener('resize', handleScrollResize);
+    window.removeEventListener('scroll', scheduleUpdate, true);
+    window.removeEventListener('resize', scheduleUpdate);
     overlay.remove();
 
     const attr = textarea.getAttribute(DATA_INITIALIZED) || '';

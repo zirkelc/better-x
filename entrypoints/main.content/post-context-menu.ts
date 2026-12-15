@@ -1,30 +1,15 @@
-const POST_PATH_REGEX = /^\/[^/]+\/status\/\d+/;
+import { SELECTORS } from '../../utils/constants';
+import { getPostUrl, isPostPage } from './post';
 
-/**
- * True when the current pathname is a post detail page like /<user>/status/<id>.
- */
-function isPostPage(): boolean {
-  return POST_PATH_REGEX.test(location.pathname);
-}
-
-/**
- * Find the canonical post URL for the article enclosing the given event target.
- * The timestamp link (the parent of <time>) is the stable per-post anchor.
- */
-function findTweetUrl(target: EventTarget | null): string | null {
+/** Find the canonical post URL for the post enclosing the given event target. */
+function findPostUrl(target: EventTarget | null): string | null {
   if (!(target instanceof Element)) return null;
-  const article = target.closest('article[data-testid="tweet"]');
-  if (!article) return null;
-  const time = article.querySelector('time');
-  const link = time?.parentElement;
-  if (link instanceof HTMLAnchorElement && link.href) {
-    return link.href;
-  }
-  return null;
+  const article = target.closest(SELECTORS.ARTICLE);
+  return article ? getPostUrl(article) : null;
 }
 
 function handleContextMenu(event: MouseEvent): void {
-  const url = isPostPage() ? null : findTweetUrl(event.target);
+  const url = isPostPage() ? null : findPostUrl(event.target);
   void browser.runtime
     .sendMessage({ type: 'better-x:tweet-url', url })
     .catch(() => {
